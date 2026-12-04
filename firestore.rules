@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function advisorUid() {
+      return exists(/databases/$(database)/documents/config/app)
+        ? get(/databases/$(database)/documents/config/app).data.advisorUid
+        : '';
+    }
+
+    function isAdvisor() {
+      return signedIn() && request.auth.uid == advisorUid();
+    }
+
+    match /config/app {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isAdvisor();
+      allow create: if isSelf(uid)
+        && request.resource.data.role == 'client';
+      allow update: if isAdvisor() || (
+        isSelf(uid)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.questionCredits == resource.data.questionCredits
+        && request.resource.data.liveSeconds <= resource.data.liveSeconds
+      );
+    }
+
+    match /orders/{id} {
+      allow read: if isAdvisor() || (signedIn() && resource.data.clientId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.clientId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isAdvisor();
+      allow delete: if false;
+    }
+
+    match /threads/{clientId} {
+      allow read: if isAdvisor() || isSelf(clientId);
+      allow create, update: if isAdvisor() || isSelf(clientId);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isAdvisor() || isSelf(clientId);
+        allow create: if (isAdvisor() || isSelf(clientId))
+          && request.resource.data.clientId == clientId;
+        allow update, delete: if false;
+      }
+    }
+
+    match /liveSessions/{id} {
+      allow read: if isAdvisor()
+        || (signedIn() && resource.data.clientId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.clientId == request.auth.uid;
+      allow update: if isAdvisor()
+        || (signedIn() && resource.data.clientId == request.auth.uid);
+      allow delete: if false;
+    }
+
+    match /pendingCheckouts/{id} {
+      allow read: if isAdvisor()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

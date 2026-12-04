@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function advisorUid() {
+      return firestore.get(/databases/(default)/documents/config/app).data.advisorUid;
+    }
+
+    function isAdvisor() {
+      return request.auth != null && request.auth.uid == advisorUid();
+    }
+
+    match /clients/{uid}/{allPaths=**} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdvisor());
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
