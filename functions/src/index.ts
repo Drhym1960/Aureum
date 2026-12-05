@@ -1,10 +1,8 @@
 import * as admin from 'firebase-admin';
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
-import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
+import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import type { CallableRequest } from 'firebase-functions/v2/https';
-import type { Request } from 'firebase-functions/v2/https';
-import type { Response } from 'express';
-import Stripe from 'stripe';
+import { google } from 'googleapis';
 
 import { sendCompletedEmail, sendLiveRequestEmail, sendNewOrderEmail } from './mail';
 import { notifyUser } from './push';
@@ -29,10 +27,31 @@ const PACKAGES: Record<string, { minutes: number; bonus: number; priceCents: num
   'min-25': { minutes: 25, bonus: 3, priceCents: 3499, name: '25 Minutes' },
 };
 
-function stripeClient() {
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) throw new HttpsError('failed-precondition', 'Stripe is not configured.');
-  return new Stripe(key);
+const PLAY_SKUS: Record<string, { kind: 'credit' | 'reading' | 'minutes'; serviceId?: string; packageId?: string }> = {
+  aureum_credit: { kind: 'credit' },
+  aureum_reading_psychic: { kind: 'reading', serviceId: 'psychic' },
+  aureum_reading_clairvoyant: { kind: 'reading', serviceId: 'clairvoyant' },
+  aureum_reading_tarot: { kind: 'reading', serviceId: 'tarot' },
+  aureum_reading_telepathy: { kind: 'reading', serviceId: 'telepathy' },
+  aureum_minutes_2: { kind: 'minutes', packageId: 'min-2' },
+  aureum_minutes_5: { kind: 'minutes', packageId: 'min-5' },
+  aureum_minutes_10: { kind: 'minutes', packageId: 'min-10' },
+  aureum_minutes_15: { kind: 'minutes', packageId: 'min-15' },
+  aureum_minutes_20: { kind: 'minutes', packageId: 'min-20' },
+  aureum_minutes_25: { kind: 'minutes', packageId: 'min-25' },
+};
+
+function playPublisher() {
+  const raw = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+  if (!raw) {
+    throw new HttpsError('failed-precondition', 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is not set.');
+  }
+  const credentials = JSON.parse(raw) as Record<string, unknown>;
+  const auth = new google.auth.GoogleAuth({
+    credentials,
+    scopes: ['https://www.googleapis.com/auth/androidpublisher'],
+  });
+  return google.androidpublisher({ version: 'v3', auth });
 }
 
 type AuthedUser = {
@@ -78,131 +97,81 @@ export const seedAdvisor = onCall({ cors: true }, async (req: CallableRequest) =
   return result;
 });
 
-export const createCheckoutSession = onCall({ cors: true }, async (req: CallableRequest) => {
+export const verifyGooglePlayPurchase = onCall({ cors: true }, async (req: CallableRequest) => {
   const user = await requireUser(req.auth?.uid);
-  const kind = req.data?.kind as 'reading' | 'minutes' | 'credit';
-  const stripe = stripeClient();
-  let amount = 999;
-  let name = 'Aureum';
-  if (kind === 'credit') {
-    amount = 999;
-    name = 'Question Credit';
-  } else if (kind === 'minutes') {
-    const pkg = PACKAGES[req.data?.packageId as string];
-    if (!pkg) throw new HttpsError('invalid-argument', 'Unknown package.');
-    amount = pkg.priceCents;
-    name = `${pkg.name} live chat`;
-  } else {
-    const service = SERVICES[req.data?.serviceId as string];
-    if (!service) throw new HttpsError('invalid-argument', 'Unknown service.');
-    amount = service.priceCents;
-    name = service.name;
+  const productId = String(req.data?.productId ?? '');
+  const purchaseToken = String(req.data?.purchaseToken ?? '');
+  if (!productId || !purchaseToken) {
+    throw new HttpsError('invalid-argument', 'productId and purchaseToken are required.');
+  }
+  const mapped = PLAY_SKUS[productId];
+  if (!mapped) throw new HttpsError('invalid-argument', 'Unknown Google Play product.');
+
+  const already = await db.collection('purchases').where('purchaseToken', '==', purchaseToken).limit(1).get();
+  if (!already.empty) {
+    throw new HttpsError('already-exists', 'This purchase was already applied.');
   }
 
-  const pending = await db.collection('pendingCheckouts').add({
+  const packageName = process.env.GOOGLE_PLAY_PACKAGE_NAME ?? 'app.aureum.readings';
+  const publisher = playPublisher();
+  const receipt = await publisher.purchases.products.get({
+    packageName,
+    productId,
+    token: purchaseToken,
+  });
+  if (receipt.data.purchaseState !== 0) {
+    throw new HttpsError('failed-precondition', 'Google Play purchase is not completed.');
+  }
+
+  if (receipt.data.acknowledgementState === 0) {
+    await publisher.purchases.products.acknowledge({
+      packageName,
+      productId,
+      token: purchaseToken,
+      requestBody: {},
+    });
+  }
+
+  await db.collection('purchases').add({
     uid: user.uid,
-    kind,
-    serviceId: req.data?.serviceId ?? null,
-    packageId: req.data?.packageId ?? null,
-    question: req.data?.question ?? null,
-    imageUrls: req.data?.imageUrls ?? [],
+    productId,
+    purchaseToken,
+    orderId: receipt.data.orderId ?? null,
     createdAt: Date.now(),
-    status: 'open',
   });
 
-  const session = await stripe.checkout.sessions.create({
-    mode: 'payment',
-    customer_email: String(user.email ?? ''),
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: 'usd',
-          unit_amount: amount,
-          product_data: { name: `Aureum · ${name}` },
-        },
-      },
-    ],
-    success_url: req.data?.successUrl ?? 'aureum://checkout/success',
-    cancel_url: req.data?.cancelUrl ?? 'aureum://checkout/cancel',
-    metadata: {
-      uid: user.uid,
-      pendingId: pending.id,
-      kind,
-    },
-  });
-
-  await pending.update({ sessionId: session.id });
-  return { url: session.url, sessionId: session.id };
-});
-
-export const stripeWebhook = onRequest({ cors: true }, async (req: Request, res: Response) => {
-  const stripe = stripeClient();
-  const sig = req.headers['stripe-signature'];
-  if (!sig || typeof sig !== 'string') {
-    res.status(400).send('Missing signature');
-    return;
-  }
-  let event: Stripe.Event;
-  try {
-    event = stripe.webhooks.constructEvent(
-      req.rawBody,
-      sig,
-      process.env.STRIPE_WEBHOOK_SECRET ?? '',
-    );
-  } catch (err) {
-    res.status(400).send(`Webhook error: ${err instanceof Error ? err.message : 'invalid'}`);
-    return;
-  }
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const pendingId = session.metadata?.pendingId;
-    if (pendingId) {
-      await fulfillPending(pendingId, session.id);
-    }
-  }
-  res.json({ received: true });
-});
-
-async function fulfillPending(pendingId: string, paymentId: string) {
-  const pendingRef = db.doc(`pendingCheckouts/${pendingId}`);
-  const pending = await pendingRef.get();
-  if (!pending.exists) return;
-  if (pending.get('status') === 'fulfilled') return;
-  const data = pending.data() as Record<string, unknown>;
-  const uid = String(data.uid);
-  const userSnap = await db.doc(`users/${uid}`).get();
-  const user = userSnap.data() as Record<string, unknown>;
-  const kind = data.kind as string;
+  const kind = (req.data?.kind as string | undefined) ?? mapped.kind;
+  const serviceId = String(req.data?.serviceId ?? mapped.serviceId ?? '');
+  const packageId = String(req.data?.packageId ?? mapped.packageId ?? '');
 
   if (kind === 'credit') {
-    await db.doc(`users/${uid}`).update({
+    await db.doc(`users/${user.uid}`).update({
       questionCredits: admin.firestore.FieldValue.increment(1),
     });
-  } else if (kind === 'minutes') {
-    const pkg = PACKAGES[String(data.packageId)];
-    if (pkg) {
-      const seconds = (pkg.minutes + pkg.bonus) * 60;
-      await db.doc(`users/${uid}`).update({
-        liveSeconds: admin.firestore.FieldValue.increment(seconds),
-      });
-    }
-  } else {
-    await createOrder({
-      uid,
-      displayName: String(user.displayName ?? 'Client'),
-      email: String(user.email ?? ''),
-      serviceId: String(data.serviceId),
-      question: String(data.question ?? ''),
-      imageUrls: Array.isArray(data.imageUrls) ? (data.imageUrls as string[]) : [],
-      usedCredit: false,
-      paymentId,
+    return { credits: 1 };
+  }
+  if (kind === 'minutes') {
+    const pkg = PACKAGES[packageId];
+    if (!pkg) throw new HttpsError('invalid-argument', 'Unknown package.');
+    const seconds = (pkg.minutes + pkg.bonus) * 60;
+    await db.doc(`users/${user.uid}`).update({
+      liveSeconds: admin.firestore.FieldValue.increment(seconds),
     });
+    return { liveSeconds: seconds };
   }
 
-  await pendingRef.update({ status: 'fulfilled', paymentId });
-}
+  const orderId = await createOrder({
+    uid: user.uid,
+    displayName: String(user.displayName ?? 'Client'),
+    email: String(user.email ?? ''),
+    serviceId,
+    question: String(req.data?.question ?? ''),
+    imageUrls: Array.isArray(req.data?.imageUrls) ? (req.data.imageUrls as string[]) : [],
+    usedCredit: false,
+    paymentId: purchaseToken,
+  });
+  return { orderId };
+});
 
 export const placeReadingOrder = onCall({ cors: true }, async (req: CallableRequest) => {
   const user = await requireUser(req.auth?.uid);
@@ -263,21 +232,10 @@ export const completeOrder = onCall({ cors: true }, async (req: CallableRequest)
 });
 
 export const fulfillPurchase = onCall({ cors: true }, async (req: CallableRequest) => {
-  const user = await requireUser(req.auth?.uid);
-  const kind = req.data?.kind as string;
-  if (kind === 'credit') {
-    await db.doc(`users/${user.uid}`).update({
-      questionCredits: admin.firestore.FieldValue.increment(1),
-    });
-  }
-  if (kind === 'minutes') {
-    const pkg = PACKAGES[String(req.data?.packageId)];
-    if (!pkg) throw new HttpsError('invalid-argument', 'Unknown package.');
-    await db.doc(`users/${user.uid}`).update({
-      liveSeconds: admin.firestore.FieldValue.increment((pkg.minutes + pkg.bonus) * 60),
-    });
-  }
-  return { ok: true };
+  throw new HttpsError(
+    'failed-precondition',
+    'Purchases must be verified with verifyGooglePlayPurchase.',
+  );
 });
 
 async function createOrder(input: {

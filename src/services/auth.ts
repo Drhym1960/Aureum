@@ -151,8 +151,8 @@ export function useGoogleAuthRequest() {
   return Google.useIdTokenAuthRequest({
     clientId: env.googleWebClientId || PLACEHOLDER_GOOGLE_CLIENT,
     webClientId: env.googleWebClientId || PLACEHOLDER_GOOGLE_CLIENT,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
+    iosClientId: env.googleIosClientId || undefined,
+    androidClientId: env.googleAndroidClientId || undefined,
   });
 }
 

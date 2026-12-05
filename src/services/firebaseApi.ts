@@ -16,6 +16,7 @@ import {
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 
 import { getService, getPackage, SLA_HOURS, totalMinutes } from '@/constants/catalog';
+import { skuFromDraft } from '@/constants/play';
 import { env } from '@/lib/config';
 import { getFirebase } from '@/lib/firebase';
 import type { DataApi } from '@/services/api';
@@ -471,7 +472,6 @@ export const firebaseApi: DataApi = {
   },
 
   async completeCheckout(draft: CheckoutDraft, client: UserProfile, paymentId?: string) {
-    const { functions } = getFirebase();
     if (!paymentId && draft.kind === 'reading') {
       const imageUrls = await firebaseApi.uploadImages(
         client.uid,
@@ -487,34 +487,40 @@ export const firebaseApi: DataApi = {
       });
       return { order };
     }
-    if (draft.kind === 'credit') {
-      try {
-        await httpsCallable(functions, 'fulfillPurchase')({ kind: 'credit', paymentId });
-      } catch {
-        await firebaseApi.addQuestionCredits(client.uid, 1);
+
+    const imageUrls =
+      draft.kind === 'reading'
+        ? await firebaseApi.uploadImages(client.uid, draft.localImageUris ?? [], 'orders')
+        : [];
+
+    if (paymentId && paymentId !== 'demo') {
+      const verified = await verifyGooglePlayPurchase({
+        productId: skuFromDraft(draft),
+        purchaseToken: paymentId,
+        kind: draft.kind,
+        serviceId: draft.serviceId,
+        packageId: draft.packageId,
+        question: draft.question,
+        imageUrls,
+      });
+      if (verified.orderId) {
+        const order = await firebaseApi.getOrder(verified.orderId);
+        return { order: order ?? undefined, credits: verified.credits, liveSeconds: verified.liveSeconds };
       }
+      return verified;
+    }
+
+    if (draft.kind === 'credit') {
+      await firebaseApi.addQuestionCredits(client.uid, 1);
       return { credits: 1 };
     }
     if (draft.kind === 'minutes') {
       const pkg = getPackage(draft.packageId ?? '');
       if (!pkg) throw new Error('Unknown package.');
       const seconds = totalMinutes(pkg) * 60;
-      try {
-        await httpsCallable(functions, 'fulfillPurchase')({
-          kind: 'minutes',
-          packageId: pkg.id,
-          paymentId,
-        });
-      } catch {
-        await firebaseApi.addLiveSeconds(client.uid, seconds);
-      }
+      await firebaseApi.addLiveSeconds(client.uid, seconds);
       return { liveSeconds: seconds };
     }
-    const imageUrls = await firebaseApi.uploadImages(
-      client.uid,
-      draft.localImageUris ?? [],
-      'orders',
-    );
     const order = await firebaseApi.placeReadingOrder({
       client,
       serviceId: draft.serviceId!,
@@ -527,19 +533,19 @@ export const firebaseApi: DataApi = {
   },
 };
 
-export async function createStripeCheckout(params: {
+export async function verifyGooglePlayPurchase(params: {
+  productId: string;
+  purchaseToken: string;
   kind: CheckoutDraft['kind'];
   serviceId?: string;
   packageId?: string;
   question?: string;
   imageUrls?: string[];
-  successUrl: string;
-  cancelUrl: string;
 }) {
   const { functions } = getFirebase();
-  const call = httpsCallable(functions, 'createCheckoutSession');
+  const call = httpsCallable(functions, 'verifyGooglePlayPurchase');
   const result = await call(params);
-  return result.data as { url: string; sessionId: string };
+  return result.data as { orderId?: string; credits?: number; liveSeconds?: number };
 }
 
 export { env };

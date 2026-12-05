@@ -4,7 +4,7 @@
 
 A dual-portal Expo app for a single advisor. Clients buy fixed $9.99 readings or live-chat minutes. Every purchase lands on the advisor desk immediately. Orders, photographs, and live chat share one private thread per client.
 
-- **Client portal** — auth, credits, readings, photo attachments, Stripe checkout, order history, live minutes, unified thread, policies
+- **Client portal** — auth, credits, readings, photo attachments, Google Play Billing, order history, live minutes, unified thread, policies
 - **Advisor portal** — role-gated to the owner account: inbox, client threads with pictures, live sessions with a minute timer, complete-and-notify
 
 Without Firebase keys the app runs in **demo mode** so you can walk the full product locally. Sign in as the owner with `advisor@aureum.app` / `Owner123!`, or create a client account from the register screen.
@@ -16,7 +16,7 @@ Without Firebase keys the app runs in **demo mode** so you can walk the full pro
 | App | React Native, Expo SDK 58, TypeScript, Expo Router |
 | State | Zustand (session + checkout draft), TanStack Query |
 | Backend | Firebase Auth, Firestore, Cloud Functions, Cloud Messaging, Storage |
-| Payments | Stripe Checkout (Cloud Function + webhook) |
+| Payments | Google Play Billing (verified in Cloud Functions) |
 | Email | Resend from Cloud Functions |
 | Push | Expo Notifications + FCM |
 | Images | Expo Image Picker → Firebase Storage |
@@ -33,7 +33,7 @@ app/
   (advisor)     Desk, inbox, client list, live sessions, thread with pictures,
                 complete order, settings
 src/            Theme, UI, stores, Firebase + demo backends, hooks
-functions/      Stripe, Resend, push, order triggers, advisor seed
+functions/      Google Play verification, Resend, push, order triggers, advisor seed
 ```
 
 ## Business rules
@@ -62,7 +62,7 @@ npm install
 npx expo start
 ```
 
-Expo Go works for UI, auth demo, orders, photos, and chat. Native Stripe Payment Sheet and some push behavior need a [dev client](https://docs.expo.dev/develop/development-builds/introduction/) (`eas build --profile development`).
+Expo Go works for UI, auth demo, orders, photos, and chat. Google Play Billing and some push behavior need a [dev client](https://docs.expo.dev/develop/development-builds/introduction/) or a Play-signed build (`eas build --profile development`).
 
 ```bash
 npx expo start --web     # desktop preview
@@ -76,7 +76,7 @@ Copy `.env.example` to `.env` when you connect Firebase.
 
 1. Create a Firebase project. Enable **Authentication** (Email/Password + Google), **Firestore**, **Storage**, **Functions**, and **Cloud Messaging**.
 2. Add iOS (`app.aureum.readings`) and Android apps. Place `GoogleService-Info.plist` / `google-services.json` as described by Expo’s [Firebase guide](https://docs.expo.dev/guides/using-firebase/).
-3. Fill the `EXPO_PUBLIC_FIREBASE_*` keys in `.env`.
+3. Add the Firebase keys in Cursor **Secrets** (or `.env`). Names: `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_APP_ID`.
 4. Deploy rules and indexes:
 
 ```bash
@@ -92,14 +92,14 @@ firebase deploy --only firestore:rules,firestore:indexes,storage
 cd functions
 npm install
 cp .env.example .env     # then edit
-firebase functions:secrets:set STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET RESEND_API_KEY
+firebase functions:secrets:set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON GOOGLE_PLAY_PACKAGE_NAME RESEND_API_KEY
 firebase deploy --only functions
 ```
 
 Set function env / secrets:
 
-- `STRIPE_SECRET_KEY`
-- `STRIPE_WEBHOOK_SECRET`
+- `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` (Play Console service account JSON)
+- `GOOGLE_PLAY_PACKAGE_NAME` (`app.aureum.readings`)
 - `RESEND_API_KEY`
 - `RESEND_FROM` (verified domain in Resend)
 - `ADVISOR_EMAIL` / `ADVISOR_PASSWORD` (seed only)
@@ -119,21 +119,39 @@ This creates/updates the Auth user, sets `role: advisor`, and writes `config/app
 
 You can also invoke the callable `seedAdvisor` once after deploy (protect or disable it in production after first use).
 
-## Stripe
+## Google Play Billing
 
-1. Create a Stripe account. Use test keys until go-live.
-2. Put the **publishable** key in `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY`.
-3. Put the **secret** key on Cloud Functions.
-4. Endpoint: `https://<region>-<project>.cloudfunctions.net/stripeWebhook`
-5. Listen for `checkout.session.completed`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+Purchases are one-time **managed products** (not subscriptions). Create these SKUs in Play Console → Monetize → In-app products, prices matching the catalog:
 
-The app opens Stripe Checkout via `createCheckoutSession`. The webhook fulfills:
+| SKU | Item | Price |
+| --- | --- | --- |
+| `aureum_credit` | Question credit | $9.99 |
+| `aureum_reading_psychic` | Psychic Reading | $9.99 |
+| `aureum_reading_clairvoyant` | Clairvoyant Reading | $9.99 |
+| `aureum_reading_tarot` | Tarot Reading | $9.99 |
+| `aureum_reading_telepathy` | Telepathy / Mind Reading | $9.99 |
+| `aureum_minutes_2` | 2 minutes | $4.99 |
+| `aureum_minutes_5` | 5 min + 3 free | $9.99 |
+| `aureum_minutes_10` | 10 min + 3 free | $17.99 |
+| `aureum_minutes_15` | 15 min + 3 free | $24.99 |
+| `aureum_minutes_20` | 20 min + 3 free | $29.99 |
+| `aureum_minutes_25` | 25 min + 3 free | $34.99 |
 
-- a reading order (question + image URLs already on the pending checkout)
-- live minutes (rolled onto `users.liveSeconds`)
-- a question credit (`users.questionCredits`)
+1. Link a Google Cloud **service account** to Play Console (Users and permissions) with financial access.
+2. Paste the service account JSON into the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` secret.
+3. Set `GOOGLE_PLAY_PACKAGE_NAME` to `app.aureum.readings`.
+4. Optional: Play license key → `GOOGLE_PLAY_LICENSE_KEY`.
+5. Ship an Android build (`eas build`) — Expo Go cannot talk to Play Billing.
 
-In demo mode, Pay completes locally with no Stripe call.
+The app requests the purchase on device. Cloud Function `verifyGooglePlayPurchase` checks the token with the Play Developer API, acknowledges it, then credits minutes, a question credit, or creates the reading order.
+
+In demo mode (no Firebase keys), Pay completes locally with no Play call.
+
+## Secrets
+
+Add every value in Cursor Secrets (the boxes on the dashboard / publish dialog). Do not paste keys into chat. The app reads:
+
+Firebase, Google Sign-In, Google Play, advisor seed, and Resend. See `.env.example` for the full name list.
 
 ## Email (Resend)
 
@@ -146,7 +164,7 @@ In demo mode, Pay completes locally with no Stripe call.
 - The app stores an Expo push token on `users/{uid}.pushToken`.
 - Functions send via the Expo push API, and via FCM if a native FCM token is present.
 - For iOS, upload an APNs key in Firebase Cloud Messaging and enable the push entitlement in EAS.
-- Android: add `google-services.json` and set `android.googleServicesFile` in `app.json`.
+- Android: add `google-services.json` and set `android.googleServicesFile` in `app.config.js`.
 
 ## Google Sign-In
 
@@ -176,7 +194,7 @@ Update `extra.eas.projectId` in `app.json` after `eas init`.
 - `threads/{clientId}` — one thread per client
 - `threads/{clientId}/messages/{id}` — order cards, photos, live chat, delivered readings
 - `liveSessions/{id}` — waiting | active | ended, seconds consumed
-- `pendingCheckouts/{id}` — Stripe metadata before the webhook fires
+- `purchases/{id}` — Google Play purchase tokens (idempotency)
 
 ## Security
 

@@ -39,7 +39,7 @@ export const POLICIES = {
     sections: [
       {
         heading: 'What we collect',
-        body: 'We collect your name, email, authentication identifiers, questions, uploaded photographs, order history, live chat messages, credit balances, device push tokens, and payment confirmation from Stripe. We do not store full card numbers.',
+        body: 'We collect your name, email, authentication identifiers, questions, uploaded photographs, order history, live chat messages, credit balances, device push tokens, and Google Play purchase tokens. We do not store full card numbers.',
       },
       {
         heading: 'How we use it',
@@ -51,7 +51,7 @@ export const POLICIES = {
       },
       {
         heading: 'Processors',
-        body: 'We use Firebase (authentication, database, storage, functions, messaging), Stripe (payments), Resend (transactional email), and Expo (push delivery). Each processor acts on our instructions.',
+        body: 'We use Firebase (authentication, database, storage, functions, messaging), Google Play Billing (payments), Resend (transactional email), and Expo (push delivery). Each processor acts on our instructions.',
       },
       {
         heading: 'Retention',
@@ -81,7 +81,7 @@ export const POLICIES = {
       },
       {
         heading: 'How to request',
-        body: 'Use Profile → Request a refund, or email billing@aureum.app with your order time and email. Refunds are returned to the original payment method via Stripe.',
+        body: 'Use Profile → Request a refund, or email billing@aureum.app with your order time and email. Refunds are issued through Google Play according to Play’s refund policy.',
       },
     ],
   },

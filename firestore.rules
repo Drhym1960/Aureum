@@ -73,5 +73,11 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
+
+    match /purchases/{id} {
+      allow read: if isAdvisor()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
   }
 }

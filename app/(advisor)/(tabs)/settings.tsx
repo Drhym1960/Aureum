@@ -33,7 +33,7 @@ export default function AdvisorSettings() {
         <Text variant="caption">Delivery window: {SLA_HOURS} hours from purchase.</Text>
         <Text variant="caption">Reserved login: {DEMO_ADVISOR_EMAIL}</Text>
         {isDemoMode ? (
-          <Text variant="caption">Demo mode is active. Connect Firebase and Stripe to go live.</Text>
+          <Text variant="caption">Demo mode is active. Connect Firebase and Google Play Billing to go live.</Text>
         ) : null}
       </Card>
       <Button title="Sign out" variant="outline" onPress={() => void onSignOut()} />

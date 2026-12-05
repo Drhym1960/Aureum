@@ -11,7 +11,7 @@ import { CREDIT_PRICE_CENTS, getPackage, getService, totalMinutes } from '@/cons
 import { useAuth } from '@/hooks/useAuth';
 import { money } from '@/lib/format';
 import { goBackOr } from '@/lib/nav';
-import { startStripeCheckout } from '@/lib/payments';
+import { finishGooglePlayPurchase, purchaseWithGooglePlay } from '@/lib/payments';
 import { api } from '@/services/backend';
 import { useCheckoutStore } from '@/stores/checkoutStore';
 import { colors } from '@/theme';
@@ -65,8 +65,13 @@ export default function CheckoutScreen() {
         goToClient(result.order ? `/(client)/order/${result.order.id}` : '/(client)/(tabs)/orders');
         return;
       }
-      const stripe = await startStripeCheckout(draft);
-      const result = await api.completeCheckout(draft, user, stripe.demo ? 'demo' : stripe.sessionId);
+      const play = await purchaseWithGooglePlay(draft);
+      const result = await api.completeCheckout(
+        draft,
+        user,
+        play.demo ? 'demo' : play.purchaseToken,
+      );
+      if (!play.demo) await finishGooglePlayPurchase(play.nativePurchase);
       clear();
       if (draft.kind === 'minutes') {
         goToClient('/(client)/(tabs)');
@@ -120,10 +125,14 @@ export default function CheckoutScreen() {
       ) : null}
 
       <Text variant="caption" style={styles.note}>
-        Readings are for entertainment and guidance only. Payments are processed by Stripe. Pictures remain private to you and the advisor.
+        Readings are for entertainment and guidance only. Payments are billed through Google Play. Pictures remain private to you and the advisor.
       </Text>
       <Button
-        title={canUseCredit ? 'Place order with credit' : `Pay ${money(summary.amount)}`}
+        title={
+          canUseCredit
+            ? 'Place order with credit'
+            : `Pay ${money(summary.amount)} with Google Play`
+        }
         onPress={() => void pay()}
         loading={loading}
       />
