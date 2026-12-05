@@ -1,0 +1,32 @@
+declare namespace NodeJS {
+  interface ProcessEnv {
+    FIREBASE_API_KEY?: string;
+    FIREBASE_AUTH_DOMAIN?: string;
+    FIREBASE_PROJECT_ID?: string;
+    FIREBASE_STORAGE_BUCKET?: string;
+    FIREBASE_MESSAGING_SENDER_ID?: string;
+    FIREBASE_APP_ID?: string;
+    GOOGLE_WEB_CLIENT_ID?: string;
+    GOOGLE_IOS_CLIENT_ID?: string;
+    GOOGLE_ANDROID_CLIENT_ID?: string;
+    GOOGLE_PLAY_PACKAGE_NAME?: string;
+    GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
+    GOOGLE_PLAY_LICENSE_KEY?: string;
+    ADVISOR_EMAIL?: string;
+    ADVISOR_PASSWORD?: string;
+    RESEND_API_KEY?: string;
+    RESEND_FROM?: string;
+    FUNCTIONS_URL?: string;
+    EXPO_PUBLIC_FIREBASE_API_KEY?: string;
+    EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN?: string;
+    EXPO_PUBLIC_FIREBASE_PROJECT_ID?: string;
+    EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET?: string;
+    EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID?: string;
+    EXPO_PUBLIC_FIREBASE_APP_ID?: string;
+    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?: string;
+    EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?: string;
+    EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?: string;
+    EXPO_PUBLIC_ADVISOR_EMAIL?: string;
+    EXPO_PUBLIC_FUNCTIONS_URL?: string;
+  }
+}
